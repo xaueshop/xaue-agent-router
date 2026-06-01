@@ -1,0 +1,14 @@
+.env
+.env.*
+!.env.example
+secrets/
+*.mnemonic
+*.mnemonic.txt
+.DS_Store
+.openzeppelin/
+node_modules/
+cache/
+artifacts/
+typechain-types/
+coverage/
+coverage.json

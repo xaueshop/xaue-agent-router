@@ -1,0 +1,27 @@
+{
+  "name": "xaue-agent-router",
+  "version": "0.1.0",
+  "license": "MIT",
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "description": "UUPS AgentRouter: permissionless XAUT -> XAUE mint and async redemption claims, sitting in front of a NAV-priced fund share token.",
+  "scripts": {
+    "compile": "hardhat compile",
+    "test": "hardhat test",
+    "gas:estimate": "hardhat run scripts/estimate-deploy-gas.js",
+    "deploy:mainnet": "hardhat run scripts/deploy-agent-router.js --network mainnet",
+    "verify:mainnet": "hardhat run scripts/verify-agent-router.js --network mainnet",
+    "deploy:sepolia": "hardhat run scripts/deploy-agent-router.js --network sepolia",
+    "verify:sepolia": "hardhat run scripts/verify-agent-router.js --network sepolia"
+  },
+  "devDependencies": {
+    "@nomicfoundation/hardhat-toolbox": "^5.0.0",
+    "@openzeppelin/contracts": "^5.0.0",
+    "@openzeppelin/contracts-upgradeable": "^5.0.0",
+    "@openzeppelin/hardhat-upgrades": "^3.4.0",
+    "dotenv": "^17.4.2",
+    "hardhat": "^2.22.0",
+    "solidity-coverage": "^0.8.17"
+  }
+}
