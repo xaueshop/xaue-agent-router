@@ -50,6 +50,10 @@ contract AgentRouter is
         uint256 requestedAt;
         bool xautClaimed;
         bool rejectedSharesClaimed;
+        // UR-003: third-party payout recipient. address(0) = legacy flow (fund pays the
+        // router, user claims via claimXaut). Non-zero = direct flow (fund pays this
+        // recipient at approval; claimXaut is disabled to avoid double payment).
+        address recipient;
     }
 
     event MintRouted(address indexed user, uint256 xautAmount, uint256 xaueAmount);
@@ -59,9 +63,18 @@ contract AgentRouter is
         address indexed user,
         uint256 xaueAmount
     );
+    event RedemptionToRequestedViaRouter(
+        uint256 indexed routerReqId,
+        uint256 indexed navReqId,
+        address indexed user,
+        address recipient,
+        uint256 xaueAmount
+    );
     event XautClaimed(uint256 indexed routerReqId, address indexed user, uint256 xautAmount);
     event RejectedSharesClaimed(uint256 indexed routerReqId, address indexed user, uint256 xaueAmount);
     event BlacklistUpdated(address indexed account, bool blocked);
+    event FundTokenUpdated(address indexed newFundToken);
+    event AssetUpdated(address indexed newAsset);
     event RescueToken(address indexed token, address indexed to, uint256 amount);
 
     error ZeroAddress();
@@ -74,6 +87,7 @@ contract AgentRouter is
     error AlreadyClaimed();
     error NotClaimable();
     error NotRejected();
+    error DirectPayNoClaim();
     error InsufficientAsset();
     error InsufficientShares();
 
@@ -126,6 +140,22 @@ contract AgentRouter is
         _unpause();
     }
 
+    /// @notice Re-point the router at a new fund (share) token. Testnet migration aid.
+    /// @dev Admin-gated. Used to connect this router to a freshly deployed XAUE without
+    ///      changing the router's proxy address. The new fund must whitelist this router.
+    function setFundToken(address newFundToken) external onlyRole(DEFAULT_ADMIN_ROLE) {
+        if (newFundToken == address(0)) revert ZeroAddress();
+        fundToken = IFundToken(newFundToken);
+        emit FundTokenUpdated(newFundToken);
+    }
+
+    /// @notice Re-point the router at a new asset (XAUT) token. Testnet migration aid.
+    function setAsset(address newAsset) external onlyRole(DEFAULT_ADMIN_ROLE) {
+        if (newAsset == address(0)) revert ZeroAddress();
+        asset = IERC20(newAsset);
+        emit AssetUpdated(newAsset);
+    }
+
     /// @notice Pull XAUT from user, mint XAUE via fund, transfer XAUE to user.
     /// @param minXaueOut Minimum XAUE shares received from `fundToken.mint` (slippage guard vs oracle/NAV at execution).
     function mint(uint256 xautAmount, uint256 minXaueOut) external whenNotPaused nonReentrant {
@@ -171,10 +201,52 @@ contract AgentRouter is
             xaueAmount: xaueAmount,
             requestedAt: block.timestamp,
             xautClaimed: false,
-            rejectedSharesClaimed: false
+            rejectedSharesClaimed: false,
+            recipient: address(0)
         });
 
         emit RedemptionRequestedViaRouter(routerReqId, navReqId, msg.sender, xaueAmount);
+    }
+
+    /// @notice Pull XAUE from user, open a redemption on the fund that pays the resulting
+    ///         XAUT directly to `recipient` (a third party) at approval time (UR-003).
+    /// @dev The XAUT never returns to the router for this flow, so there is no `claimXaut`
+    ///      step (calling it on such a request reverts `DirectPayNoClaim`). If the fund
+    ///      rejects the request, the XAUE shares come back to the router and the requester
+    ///      recovers them via `claimRejectedShares` (same as the legacy flow).
+    /// @param minXautOut Minimum XAUT recorded on the fund redemption request (NAV at request time).
+    /// @param recipient Third party that will receive the redeemed XAUT.
+    function requestRedeemTo(uint256 xaueAmount, uint256 minXautOut, address recipient)
+        external
+        whenNotPaused
+        nonReentrant
+        returns (uint256 routerReqId)
+    {
+        if (blacklist[msg.sender]) revert Blacklisted();
+        if (xaueAmount == 0) revert ZeroAmount();
+        if (recipient == address(0)) revert ZeroAddress();
+
+        fundToken.safeTransferFrom(msg.sender, address(this), xaueAmount);
+
+        // Fund pays `recipient` directly on approval (recipient bound at request time).
+        uint256 navReqId = fundToken.requestRedemptionTo(xaueAmount, recipient);
+
+        (, , uint256 assetAmount, , , ) = fundToken.redemptions(navReqId);
+        if (assetAmount < minXautOut) revert SlippageExceeded();
+
+        routerReqId = nextRouterReqId++;
+        routerRedemptions[routerReqId] = RouterRedemption({
+            id: routerReqId,
+            user: msg.sender,
+            navReqId: navReqId,
+            xaueAmount: xaueAmount,
+            requestedAt: block.timestamp,
+            xautClaimed: false,
+            rejectedSharesClaimed: false,
+            recipient: recipient
+        });
+
+        emit RedemptionToRequestedViaRouter(routerReqId, navReqId, msg.sender, recipient, xaueAmount);
     }
 
     function getRouterRedemptionStatus(uint256 routerReqId) public view returns (RouterRedemptionStatus) {
@@ -187,6 +259,12 @@ contract AgentRouter is
             return RouterRedemptionStatus.Pending;
         }
         if (st == IFundToken.RedemptionStatus.Executed) {
+            // Direct-pay (requestRedeemTo): the fund already paid the recipient at approval;
+            // there is nothing to claim via the router, so report it as settled (Claimed)
+            // rather than Claimable to avoid integrators prompting a reverting claimXaut.
+            if (r.recipient != address(0)) {
+                return RouterRedemptionStatus.Claimed;
+            }
             return r.xautClaimed ? RouterRedemptionStatus.Claimed : RouterRedemptionStatus.Claimable;
         }
         return r.rejectedSharesClaimed ? RouterRedemptionStatus.Claimed : RouterRedemptionStatus.Rejected;
@@ -214,6 +292,10 @@ contract AgentRouter is
     function claimXaut(uint256 routerReqId) external nonReentrant {
         RouterRedemption storage r = routerRedemptions[routerReqId];
         if (r.user != msg.sender) revert NotRequestOwner();
+        // Direct-pay (requestRedeemTo) requests are settled by the fund to the recipient
+        // at approval; the router holds no XAUT for them. Block claiming to avoid paying
+        // the requester a second time out of the router's pooled balance.
+        if (r.recipient != address(0)) revert DirectPayNoClaim();
         if (r.xautClaimed) revert AlreadyClaimed();
 
         (, , uint256 assetAmount, , , IFundToken.RedemptionStatus st) = fundToken.redemptions(r.navReqId);

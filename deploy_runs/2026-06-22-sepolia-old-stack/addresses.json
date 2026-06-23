@@ -1,0 +1,24 @@
+{
+  "runId": "2026-06-22-sepolia-old-stack",
+  "network": "sepolia",
+  "chainId": 11155111,
+  "deployedAt": "2026-06-22T12:47:03.633Z",
+  "deployer": "0xe8cCd93C02eE84A158ada3D841FCAdD8436b8414",
+  "contracts": {
+    "agentRouterProxy": "0x7DDeFec704AD2B29687323BDe1d93938E71C69d3",
+    "agentRouterImplementation": "0x3609f00E71E91b5eDcC0fd0c6d8584BbAf49bB2b"
+  },
+  "initialize": {
+    "asset": "0x80f86110f8f9516ab3c52ff737f612e543ba1ae7",
+    "fundToken": "0x904F3aE26E9f3e84eBb5369B5B782caF52facD65",
+    "defaultAdmin": "0xe8cCd93C02eE84A158ada3D841FCAdD8436b8414",
+    "blacklistAdmin": "0xe8cCd93C02eE84A158ada3D841FCAdD8436b8414",
+    "pauser": "0xe8cCd93C02eE84A158ada3D841FCAdD8436b8414"
+  },
+  "postDeploy": {
+    "fundAddToWhitelist": {
+      "target": "0x904F3aE26E9f3e84eBb5369B5B782caF52facD65",
+      "note": "Call fundToken.addToWhitelist(agentRouterProxy) from the fund admin before public mint/redeem."
+    }
+  }
+}

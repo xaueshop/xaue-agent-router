@@ -28,6 +28,9 @@ contract MockFundForRouter is ERC20, Ownable, IFundToken {
 
     RedemptionRequest[] internal _redemptions;
 
+    /// @dev UR-003: optional payout recipient per reqId (address(0) = pay requester).
+    mapping(uint256 => address) public redemptionRecipient;
+
     uint256 public navWad = 1e15;
 
     /// @dev When true, `approveRedemption` still flips status to Executed but skips the underlying
@@ -103,6 +106,15 @@ contract MockFundForRouter is ERC20, Ownable, IFundToken {
     }
 
     function requestRedemption(uint256 shareAmount) external override returns (uint256 reqId) {
+        return _requestRedemption(shareAmount, msg.sender);
+    }
+
+    function requestRedemptionTo(uint256 shareAmount, address recipient) external override returns (uint256 reqId) {
+        require(recipient != address(0), "zero recipient");
+        return _requestRedemption(shareAmount, recipient);
+    }
+
+    function _requestRedemption(uint256 shareAmount, address recipient) internal returns (uint256 reqId) {
         require(whitelist[msg.sender], "not whitelisted");
         require(shareAmount >= minRedeemShares, "min redeem");
         uint256 assetWad = (shareAmount * navWad) / 10 ** 18;
@@ -120,6 +132,9 @@ contract MockFundForRouter is ERC20, Ownable, IFundToken {
                 status: RedemptionStatus.Pending
             })
         );
+        if (recipient != msg.sender) {
+            redemptionRecipient[reqId] = recipient;
+        }
     }
 
     function redemptions(uint256 reqId)
@@ -151,7 +166,9 @@ contract MockFundForRouter is ERC20, Ownable, IFundToken {
         require(whitelist[user], "user not whitelisted");
         r.status = RedemptionStatus.Executed;
         if (!skipAssetPayoutOnApprove) {
-            require(underlying.transferFrom(vault, user, r.assetAmount), "pay fail");
+            address payTo = redemptionRecipient[reqId];
+            if (payTo == address(0)) payTo = user;
+            require(underlying.transferFrom(vault, payTo, r.assetAmount), "pay fail");
         }
     }
 

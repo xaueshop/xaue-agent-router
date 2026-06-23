@@ -37,4 +37,8 @@ interface IFundToken is IERC20 {
     function mint(uint256 assetAmount) external returns (uint256 shareAmount);
 
     function requestRedemption(uint256 shareAmount) external returns (uint256 reqId);
+
+    /// @notice Redeem and pay the resulting asset to a third-party recipient (UR-003).
+    /// @dev Recipient is bound at request time; the fund pays it directly on approval.
+    function requestRedemptionTo(uint256 shareAmount, address recipient) external returns (uint256 reqId);
 }
